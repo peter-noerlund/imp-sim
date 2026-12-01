@@ -162,12 +162,6 @@ void Simulator::executeInstruction(bool interrupt)
             execSystemInst(inst);
             break;
 
-#ifdef TT_XMUL16
-        case Opcode::CUSTOM0:
-            execCustom0Inst(inst);
-            break;
-#endif // TT_XMULat
-
         default:
             throw BadInstructionException(inst);
     }
@@ -425,44 +419,6 @@ void Simulator::execOpImmInst(std::uint32_t inst)
                     m_cycleCounter += 16;
                     break;
 
-#ifdef TT_ZBB
-                case OpImm1Funct7::ZBB:
-                    switch (static_cast<OpImm1ZbbFunct5>(getRs2(inst)))
-                    {
-                        case OpImm1ZbbFunct5::CLZ:
-                            value = src == 0 ? 32 : __builtin_clz(src);
-                            m_cycleCounter += 16;
-                            break;
-
-                        case OpImm1ZbbFunct5::CTZ:
-                            value = src == 0 ? 32 : __builtin_ctz(src);
-                            m_cycleCounter += 16;
-                            break;
-
-                        case OpImm1ZbbFunct5::SEXT_B:
-                            value = static_cast<std::int8_t>(src);
-                            m_cycleCounter += 16;
-                            break;
-
-                        case OpImm1ZbbFunct5::SEXT_H:
-                            value = static_cast<std::int16_t>(src);
-                            m_cycleCounter += 16;
-                            break;
-
-#ifndef TT_ZBB_SUBSET
-                        case OpImm1ZbbFunct5::CPOP:
-                            value = __builtin_popcount(src);
-                            m_cycleCounter += 16;
-                            break;
-#endif // TT_ZBB_SUBSET
-
-                        default:
-                            throw BadInstructionException(inst);
-                    }
-                    break;
-
-#endif // TT_ZBB
-
                 default:
                     throw BadInstructionException(inst);
             }
@@ -495,31 +451,6 @@ void Simulator::execOpImmInst(std::uint32_t inst)
                     value = src >> (imm & 0x1F);
                     m_cycleCounter += 16;
                     break;
-
-#if defined(TT_ZBB) && !defined(TT_ZBB_SUBSET)
-                case OpImm5Funct7::ORC_B:
-                    value =
-                        ((src & 0xFF000000) ? 0x01000000 : 0x00000000) |
-                        ((src & 0x00FF0000) ? 0x00010000 : 0x00000000) |
-                        ((src & 0x0000FF00) ? 0x00000100 : 0x00000000) |
-                        ((src & 0x000000FF) ? 0x00000001 : 0x00000000);
-                    m_cycleCounter += 16;
-                    break;
-
-                case OpImm5Funct7::RORI:
-                    value = (static_cast<std::uint32_t>(src) >> (getRs2(inst))) | (src << (32 - getRs2(inst)));
-                    m_cycleCounter += 16;
-                    break;
-
-                case OpImm5Funct7::REV8:
-                    value =
-                        (src << 24) |
-                        ((src & 0xFF00) << 8) |
-                        ((src & 0xFF0000) >> 8) |
-                        ((static_cast<std::uint32_t>(src) & 0xFF000000) >> 24);
-                    m_cycleCounter += 16;
-                    break;
-#endif // TT_ZBB || TT_ZBB_SUBSET
 
                 default:
                     throw BadInstructionException(inst);
@@ -560,19 +491,6 @@ void Simulator::execOpInst(std::uint32_t inst)
         AND     = 0x007,
         SUB     = 0x100,
         SRA     = 0x105,
-#ifdef TT_ZBB
-        // Zbb
-        ZEXT_H  = 0x024,
-        MIN     = 0x02C,
-        MINU    = 0x02D,
-        MAX     = 0x02E,
-        MAXU    = 0x02F,
-        ROL     = 0x081,
-        ROR     = 0x085,
-        XNOR    = 0x104,
-        ORN     = 0x106,
-        ANDN    = 0x107
-#endif // TT_ZBB
     };
 
     auto rs1 = getRs1(inst);
@@ -647,64 +565,6 @@ void Simulator::execOpInst(std::uint32_t inst)
             value = src1 & src2;
             m_cycleCounter += 8;
             break;
-
-#ifdef TT_ZBB
-        case OpFunct10::XNOR:
-            value = ~(src1 ^ src2);
-            m_cycleCounter += 8;
-            break;
-
-        case OpFunct10::ORN:
-            value = src1 | ~src2;
-            m_cycleCounter += 8;
-            break;
-
-        case OpFunct10::ANDN:
-            value = src1 & ~src2;
-            m_cycleCounter += 8;
-            break;
-
-        case OpFunct10::MIN:
-            value = (src1 < src2) ? src1 : src2;
-            m_cycleCounter += 16;
-            break;
-
-        case OpFunct10::MINU:
-            value = (static_cast<std::uint32_t>(src1) < static_cast<std::uint32_t>(src2)) ? src1 : src2;
-            m_cycleCounter += 16;
-            break;
-
-        case OpFunct10::MAX:
-            value = (src1 < src2) ? src2 : src1;
-            m_cycleCounter += 16;
-            break;
-
-        case OpFunct10::MAXU:
-            value = (static_cast<std::uint32_t>(src1) < static_cast<std::uint32_t>(src2)) ? src2 : src1;
-            m_cycleCounter += 16;
-            break;
-
-        case OpFunct10::ZEXT_H:
-            if (rs2 != 0)
-            {
-                throw BadInstructionException(inst);
-            }
-            value = src1 & 0x0000FFFF;
-            m_cycleCounter += 16;
-            break;
-
-#ifndef TT_ZBB_SUBSET
-        case OpFunct10::ROL:
-            value = (src1 << (src2 & 0x1F)) | (static_cast<std::uint32_t>(src1) >> (32 - (src2 & 0x1F)));
-            m_cycleCounter += 16;
-            break;
-
-        case OpFunct10::ROR:
-            value = (static_cast<std::uint32_t>(src1) >> (src2 & 0x1F)) | (src1 << (32 - (src2 & 0x1F)));
-            m_cycleCounter += 16;
-            break;
-#endif // TT_ZBB_SUBSET
-#endif // TT_ZBB
 
         default:
             throw BadInstructionException(inst);
@@ -813,38 +673,6 @@ void Simulator::execSystemInst(std::uint32_t inst)
     m_pc += 4;
     m_cycleCounter += 8;
 }
-
-#ifdef TT_XMUL16
-
-void Simulator::execCustom0Inst(std::uint32_t inst)
-{
-    // fffffff rrrrr rrrrr fff rrrrr ooooooo
-    auto funct3 = getFunct3(inst);
-    auto rs1 = getRs1(inst);
-    auto rs2 = getRs2(inst);
-    auto rd = getRd(inst);
-    auto src1 = getReg(rs1) & 0x0000FFFF;
-    auto src2 = getReg(rs2) & 0x0000FFFF;
-
-    std::int32_t dst = 0;
-    switch (funct3)
-    {
-        case 0: // MUL16U
-            dst = src1 * src2;
-            break;
-
-        case 1: // MUL16SU
-            dst = static_cast<std::int32_t>(static_cast<std::int16_t>(src1)) * src2;
-            break;
-    }
-
-    setReg(rd, dst);
-
-    m_pc += 4;
-    m_cycleCounter += 24;
-}
-
-#endif // TT_XMUL16
 
 std::uint8_t Simulator::load8(std::uint32_t address) const
 {
