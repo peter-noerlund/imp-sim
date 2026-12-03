@@ -113,7 +113,7 @@ void Simulator::executeInstruction(bool interrupt)
     auto pc = m_pc;
     std::uint32_t inst = load32(pc);
 
-    m_cycleCounter += 40;
+    m_cycleCounter += 48;
 
     auto opcode = static_cast<Opcode>(inst & 0x7F);
     switch (opcode)
@@ -313,11 +313,11 @@ void Simulator::execLoadInst(std::uint32_t inst)
     switch ((address >> 24) & 0x3)
     {
         case 0: // Flash
-            m_cycleCounter += 8 + 40 + 8;
+            m_cycleCounter += 8 + 48 + 8;
             break;
 
         case 1: // PSRAM
-            m_cycleCounter += 8 + 40 + 8;
+            m_cycleCounter += 8 + 48 + 8;
             break;
 
         default: // Devices
@@ -345,12 +345,12 @@ void Simulator::execStoreInst(std::uint32_t inst)
 
         case 1:
             store16(address, static_cast<std::uint16_t>(src));
-            m_cycleCounter += 24;
+            m_cycleCounter += 32;
             break;
 
         case 2:
             store32(address, static_cast<std::uint32_t>(src));
-            m_cycleCounter += 32;
+            m_cycleCounter += 40;
             break;
 
         default:
@@ -444,12 +444,12 @@ void Simulator::execOpImmInst(std::uint32_t inst)
             {
                 case OpImm5Funct7::SRLI:
                     value = static_cast<std::uint32_t>(src) >> imm;
-                    m_cycleCounter += 16;
+                    m_cycleCounter += 16 + (imm > 3 ? 8 : 0);
                     break;
 
                 case OpImm5Funct7::SRAI:
                     value = src >> (imm & 0x1F);
-                    m_cycleCounter += 16;
+                    m_cycleCounter += 16 + (imm > 3 ? 8 : 0);
                     break;
 
                 default:
@@ -540,20 +540,12 @@ void Simulator::execOpInst(std::uint32_t inst)
 
         case OpFunct10::SRL:
             value = static_cast<std::uint32_t>(src1) >> static_cast<std::uint32_t>(src2);
-            m_cycleCounter += 16;
-            if (src2 != 1)
-            {
-                m_cycleCounter += 8;
-            }
+            m_cycleCounter += 16 + (src2 > 3 ? 8 : 0);
             break;
 
         case OpFunct10::SRA:
             value = src1 >> static_cast<std::uint32_t>(src2);
-            m_cycleCounter += 16;
-            if (src2 != 1)
-            {
-                m_cycleCounter += 8;
-            }
+            m_cycleCounter += 16 + (src2 > 3 ? 8 : 0);
             break;
 
         case OpFunct10::OR:
@@ -607,7 +599,7 @@ void Simulator::execSystemInst(std::uint32_t inst)
                 // MRET
                 m_mstatus = s_mstatusMPP | ((m_mstatus & s_mstatusMPIE) == 0 ? 0 : s_mstatusMIE);
                 m_pc = m_mepc;
-                m_cycleCounter += 16; // ?
+                m_cycleCounter += 8;
                 return;
             }
             else
