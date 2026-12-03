@@ -15,6 +15,11 @@
 namespace imp_sim
 {
 
+X11Interface::X11Interface(std::string_view filename)
+    : m_filename(filename)
+{
+}
+
 void X11Interface::start(Simulator& simulator)
 {
     std::unique_lock lock(m_stateMutex);
@@ -93,7 +98,7 @@ void X11Interface::interfaceThread()
         }
     }
 
-    std::string_view title = "Imp SoC Simulator";
+    auto title = std::format("Imp SoC Simulator [{}]", m_filename);
     XChangeProperty(display, window, XA_WM_NAME, XA_STRING, 8, PropModeReplace, reinterpret_cast<const unsigned char*>(title.data()), title.size());
 
     std::vector<std::uint32_t> bitmap;

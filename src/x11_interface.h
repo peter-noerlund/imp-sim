@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <span>
+#include <string>
 
 namespace imp_sim
 {
@@ -18,6 +19,7 @@ class Simulator;
 class X11Interface : public Interface
 {
 public:
+    explicit X11Interface(std::string_view filename);
     X11Interface() = default;
 
     void start(Simulator& simulator) override;
@@ -36,6 +38,7 @@ private:
         Started,
         Stopping
     };
+    std::string m_filename;
     Simulator* m_simulator = nullptr;
     std::thread m_thread;
     std::atomic_bool m_videoEnabled = 0;

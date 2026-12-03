@@ -158,7 +158,7 @@ int main(int argc, char** argv)
 #ifdef HAVE_X11
         else if (interfaceName == "x11")
         {
-            interface = std::make_unique<X11Interface>();
+            interface = std::make_unique<X11Interface>(executableFile);
         }
 #endif // HAVE_X11
         else
