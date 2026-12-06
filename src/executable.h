@@ -28,12 +28,18 @@ public:
         return m_symbols;
     }
 
+    constexpr const std::filesystem::path& filename() const noexcept
+    {
+        return m_filename;
+    }
+
 private:
     void loadBinary(std::istream& stream);
     void loadELF(std::istream& stream);
 
     std::vector<std::uint8_t> m_data;
     std::map<std::uint32_t, std::string> m_symbols;
+    std::filesystem::path m_filename;
 };
 
 } // namespace imp_sim

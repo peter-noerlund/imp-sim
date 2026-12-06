@@ -12,6 +12,7 @@ namespace imp_sim
 
 Executable::Executable(const std::filesystem::path& filename)
     : m_data(16 * 1024 * 1024)
+    , m_filename(filename)
 {
     std::ifstream file;
     file.exceptions(std::ifstream::badbit | std::ifstream::failbit);

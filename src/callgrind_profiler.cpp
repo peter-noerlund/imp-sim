@@ -2,34 +2,33 @@
 
 #include "executable.h"
 
-#include <format>
-#include <fstream>
 #include <iterator>
+#include <fstream>
 
 namespace imp_sim
 {
 
 CallgrindProfiler::CallgrindProfiler(const Executable& executable, const std::filesystem::path& filename)
-    : m_executable(executable)
-    , m_filename(filename)
+    : m_filename(filename)
+    , m_executableFilename(executable.filename())
 {
-    m_addressToFunctionIndex.reserve(16 * 1024 * 1024 / 4);
+    m_addressInfos.reserve(16 * 1024 * 1024 / 4);
 
     auto symbols = executable.symbols();
-    unsigned int functionIndex = s_invalidFunctionIndex;
 
+    int functionIndex = -1;
     auto it = symbols.begin();
     for (std::uint32_t address = 0; address != 16 * 1024 * 1024; address += 4)
     {
         if (it != symbols.end() && address >= it->first)
         {
-            functionIndex = static_cast<unsigned int>(m_functions.size());
-            m_functions.emplace_back(it->second, functionIndex);
+            functionIndex = static_cast<int>(m_functions.size());
+            m_functions.emplace_back(it->second);
 
             ++it;
         }
 
-        m_addressToFunctionIndex.push_back(functionIndex);
+        m_addressInfos.emplace_back(functionIndex);
     }
 }
 
@@ -50,93 +49,155 @@ void CallgrindProfiler::postInstruction(std::uint32_t pc, std::uint32_t instr, u
 
     auto elapsedCycles = cycles - m_currentCycles;
 
-    auto index = m_addressToFunctionIndex.at(pc / 4);
-    auto& functionInfo = m_functions.at(index);
+    auto& addressInfo = m_addressInfos.at(pc / 4);
+    addressInfo.cost.instructions++;
+    addressInfo.cost.cycles += elapsedCycles;
 
-    functionInfo.instructionCount++;
-    functionInfo.cycleCount += elapsedCycles;
-
-    if (context->callStack.empty())
+    if (pc != 0 && (addressInfo.functionIndex != context->prevFunctionIndex || pc != context->prevPc + 4))
     {
-        // First instruction
-        context->callStack.emplace_back(index, 1, elapsedCycles);
-    }
-    else if (context->callStack.back().index == index)
-    {
-        // Next instruction in same function
-        context->callStack.back().instructionCount++;
-        context->callStack.back().cycleCount += elapsedCycles;
-    }
-    else
-    {
-        // We switched function
-
-        if (context->prevInstr == 0x00008067 || context->prevInstr == 0x00028067) // ret or jr t0
+        // We switched function or jumped
+        auto& prevAddressInfo = m_addressInfos.at(context->prevPc / 4);
+        auto prevInstr = context->prevInstr;
+        auto opcode = prevInstr & 0x7F;
+        JumpType jumpType = JumpType::Unknown;
+        if (opcode == 0x63) // BRANCH
         {
-            // Previous instruction was return, so unwind
-            unwindStack(*context, index);
-            context->callStack.back().instructionCount++;
-            context->callStack.back().cycleCount += elapsedCycles;
+            jumpType = JumpType::Branch;
+        }
+        else if (opcode == 0x6F) // JAL
+        {
+            auto rd = (prevInstr >> 7) & 0x1F;
+            if (rd == 0)
+            {
+                jumpType = JumpType::Jump;
+            }
+            else if (rd == 1 || rd == 5)
+            {
+                // ABI compliant call
+                jumpType = JumpType::Call;
+            }
+            else
+            {
+                jumpType = JumpType::Call;
+            }
+        }
+        else if (opcode == 0x67) // JALR
+        {
+            auto rd = (prevInstr >> 7) & 0x1F;
+            auto rs1 = (prevInstr >> 15) & 0x1F;
+            auto imm = (prevInstr >> 20) & 0xFFF;
+            if (rd == 0 && imm == 0 && (rs1 == 1 || rs1 == 5))
+            {
+                // ABI compliant return
+                jumpType = JumpType::Return;
+            }
+            else if (rd == 0)
+            {
+                // Jump
+                jumpType = JumpType::Jump;
+            }
+            else if (rd == 1 || rd == 5)
+            {
+                // ABI complaint call
+                jumpType = JumpType::Call;
+            }
+            else
+            {
+                jumpType = JumpType::Call;
+            }
         }
         else
         {
-            // Previous instruction was not call, so we just flowed into function - add to stack anyway
-            context->callStack.emplace_back(index, 1, elapsedCycles);
+            jumpType = JumpType::Jump;
+        }
+
+        if (jumpType == JumpType::Return)
+        {
+            unwindStack(*context, pc);
+        }
+        else
+        {
+            if (addressInfo.functionIndex != context->prevFunctionIndex)
+            {
+                // It might have been a jump, but we crossed functions, so we treat it as a tail call
+                jumpType = JumpType::Call;
+            }       
+
+            int jumpIndex = prevAddressInfo.jumpIndex;
+            while (jumpIndex != -1)
+            {
+                auto& jump = m_jumps.at(jumpIndex);
+                if (jump.type == jumpType && jump.pc == pc)
+                {
+                    break;
+                }
+                jumpIndex = jump.nextJumpIndex;
+            }
+
+            if (jumpIndex == -1)
+            {
+                jumpIndex = static_cast<int>(m_jumps.size());
+                m_jumps.emplace_back(jumpType, pc, prevAddressInfo.jumpIndex);
+                prevAddressInfo.jumpIndex = jumpIndex;
+            }
+            else
+            {
+                m_jumps.at(jumpIndex).count++;
+            }
+
+            if (jumpType == JumpType::Call)
+            {
+                context->callStack.emplace_back(context->prevPc + 4, elapsedCycles, jumpIndex);
+            }
         }
     }
 
-    m_currentCycles = cycles;
+    if (!context->callStack.empty())
+    {
+        // Just account usage
+        context->callStack.back().cost.instructions++;
+        context->callStack.back().cost.cycles += elapsedCycles;
+    }
 
+    context->prevPc = pc;
     context->prevInstr = instr;
+    context->prevFunctionIndex = addressInfo.functionIndex;
+    m_currentCycles = cycles;
 
     if (instr == 0x30200073) // MRET
     {
-        unwindStack(m_interruptContext, s_invalidFunctionIndex);
+        unwindStack(m_interruptContext, 0);
         m_interrupted = false;
     }
 }
 
-void CallgrindProfiler::unwindStack(Context& context, unsigned int index)
+void CallgrindProfiler::unwindStack(Context& context, std::uint32_t pc)
 {
-    while (!context.callStack.empty() && context.callStack.back().index != index)
+    while (!context.callStack.empty())
     {
-        auto callee = context.callStack.back();
+        auto call = context.callStack.back();
+        auto& jump = m_jumps.at(call.jumpIndex);
+        jump.cost.instructions += call.cost.instructions;
+        jump.cost.cycles += call.cost.cycles;
+
         context.callStack.pop_back();
-        if (context.callStack.empty())
+        if (!context.callStack.empty())
+        {
+            context.callStack.back().cost.instructions += call.cost.instructions;
+            context.callStack.back().cost.cycles += call.cost.cycles;
+        }
+
+        if (call.pc == pc)
         {
             break;
-        }
-
-        auto& caller = context.callStack.back();
-        caller.instructionCount += callee.instructionCount;
-        caller.cycleCount += callee.cycleCount;
-
-        auto& function = m_functions.at(caller.index);
-
-        bool found = false;
-        for (auto& functionCall : function.functionCalls)
-        {
-            if (functionCall.index == callee.index)
-            {
-                functionCall.count++;
-                functionCall.instructionCount += callee.instructionCount;
-                functionCall.cycleCount += callee.cycleCount;
-                found = true;
-                break;
-            }
-        }
-
-        if (!found)
-        {
-            function.functionCalls.emplace_back(callee.index, callee.instructionCount, callee.cycleCount);
         }
     }
 }
 
 void CallgrindProfiler::dump()
 {
-    unwindStack(m_context, s_invalidFunctionIndex);
-    unwindStack(m_interruptContext, s_invalidFunctionIndex);
+    unwindStack(m_context, 0);
+    unwindStack(m_interruptContext, 0);
 
     std::ofstream file;
     file.open(m_filename, std::ofstream::out | std::ofstream::trunc);
@@ -145,38 +206,77 @@ void CallgrindProfiler::dump()
         return;
     }
 
-    auto it = std::ostream_iterator<char>(file);
-    std::format_to(it,
-            "# callgrind format\n"
-            "events: Cycles Instructions\n\n");
+    auto f = std::ostream_iterator<char>(file);
 
-    for (const auto& function : m_functions)
+    std::format_to(f,
+        "# callgrind format\n"
+        "positions: instr\n"
+        "events: Cycles Instructions\n"
+        "\n"
+        "ob={}\n", m_executableFilename.string());
+
+    int currentFunctionIndex = -1;
+    for (std::size_t i = 0; i != m_addressInfos.size(); ++i)
     {
-        if (function.instructionCount == 0)
+        const auto& addressInfo = m_addressInfos.at(i);
+        if (addressInfo.cost.instructions == 0)
         {
             continue;
         }
 
-        std::format_to(it, "fn=({}) {}\n", function.index, function.name);
-    }
-
-    std::format_to(it, "\n");
-
-    for (const auto& function : m_functions)
-    {
-        if (function.instructionCount == 0)
+        if (addressInfo.functionIndex != currentFunctionIndex)
         {
-            continue;
+            if (addressInfo.functionIndex != -1)
+            {
+                std::format_to(f, "fn={}\n", m_functions.at(addressInfo.functionIndex));
+            }
+
+            currentFunctionIndex = addressInfo.functionIndex;
         }
 
-        std::format_to(it, "fn=({})\n0 {} {}\n", function.index, function.cycleCount,  function.instructionCount);
+        auto pc = static_cast<std::uint32_t>(i * 4);
 
-        for (const auto& functionCall : function.functionCalls)
+        std::format_to(f, "0x{:06X} {} {}\n", pc, addressInfo.cost.cycles, addressInfo.cost.instructions);
+
+        bool addDummy = false;
+        auto jumpIndex = addressInfo.jumpIndex;
+        while (jumpIndex != -1)
         {
-            std::format_to(it, "cfn=({})\ncalls={} 0\n0 {} {}\n", functionCall.index, functionCall.count, functionCall.cycleCount, functionCall.instructionCount);
+            const auto& jump = m_jumps.at(jumpIndex);
+
+            if (jump.type == JumpType::Call)
+            {
+                auto calledFunctionIndex = m_addressInfos.at(jump.pc / 4).functionIndex;
+                std::format_to(f,
+                    "cfn={}\n"
+                    "calls={} 0x{:06X}\n"
+                    "0x{:06X} {} {}\n",
+                    m_functions.at(calledFunctionIndex),
+                    jump.count,
+                    jump.pc,
+                    pc,
+                    jump.cost.cycles,
+                    jump.cost.instructions);
+                addDummy = true;
+            }
+            else if (jump.type == JumpType::Jump)
+            {
+                std::format_to(f, "jump={} 0x{:06X}\n", jump.count, jump.pc);
+                addDummy = true;
+            }
+            else if (jump.type == JumpType::Branch)
+            {
+                std::format_to(f, "jcnd={}/{} 0x{:06X}\n", jump.count, addressInfo.cost.instructions, jump.pc);
+                addDummy = true;
+            }
+
+            jumpIndex = jump.nextJumpIndex;
         }
 
-        std::format_to(it, "\n");
+        if (addDummy)
+        {
+            std::format_to(f, "0x{:06X}\n", pc);
+        }
     }
 }
 
