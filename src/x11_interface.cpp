@@ -4,7 +4,6 @@
 #include "simulator.h"
 #include "video_decoder.h"
 
-#include <fmt/printf.h>
 #include <X11/keysym.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -241,37 +240,45 @@ std::uint32_t X11Interface::keySymToHardware(KeySym symbol) noexcept
     switch (symbol)
     {
         case XK_Right:
-            return INPUT_SNES1_RIGHT;
+            return INPUT_SNES1_RIGHT;   // Maps to KEY_RIGHTARROW
 
         case XK_Left:
-            return INPUT_SNES1_LEFT;
+            return INPUT_SNES1_LEFT;    // Maps to KEY_LEFTARROW
 
         case XK_Up:
         case XK_W:
-            return INPUT_SNES1_UP;
+        case XK_w:
+            return INPUT_SNES1_UP;      // Maps to KEY_UPARROW
 
         case XK_Down:
         case XK_S:
-            return INPUT_SNES1_DOWN;
+        case XK_s:
+            return INPUT_SNES1_DOWN;    // Maps to KEY_DOWNARROW
         
         case XK_A:
-            return INPUT_SNES1_L;
+        case XK_a:
+            return INPUT_SNES1_L;       // Maps to KEY_STRAFE_L
 
         case XK_D:
-            return INPUT_SNES1_R;
+        case XK_d:
+            return INPUT_SNES1_R;       // Maps to KEY_STAFE_R
+
+        case XK_E:
+        case XK_e:
+            return INPUT_SNES1_X;       // Maps to KEY_NEXT_WEAPON
 
         case XK_Return:
-            return INPUT_SNES1_X;
+            return INPUT_SNES1_A;       // Maps to KEY_ENTER
 
         case XK_Escape:
-            return INPUT_SNES1_Y;
+            return INPUT_SNES1_START;   // Maps to KEY_ESCAPE
 
         case XK_space:
-            return INPUT_SNES1_B;
+            return INPUT_SNES1_A;       // Maps to KEY_ENTER
 
         case XK_Control_L:
         case XK_Control_R:
-            return INPUT_SNES1_A;
+            return INPUT_SNES1_Y;       // Maps to KEY_FIRE
     }
 
     return 0;    
