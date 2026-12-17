@@ -399,7 +399,7 @@ void Simulator::execStoreInst(std::uint32_t inst)
             throw BadInstructionException(inst);
     }
 
-    if (((address >> 25) & 0x1) != 0)
+    if (((address >> 25) & 0x1) == 0)
     {
         switch (width)
         {
@@ -418,7 +418,7 @@ void Simulator::execStoreInst(std::uint32_t inst)
     }
     else
     {
-        m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
+        m_cycleCounter += m_machine == Machine::Imp ? 16 + 8 : 16;
     }
 
     m_pc += 4;
