@@ -658,9 +658,30 @@ void Simulator::execSystemInst(std::uint32_t inst)
     switch (funct3)
     {
         case SystemFunct3::PRIV:
-            if (rs1OrImm == 0 && rd == 0 && csrOrFunc == 0x302)
+            if (inst == 0x00000073) // ECALL
             {
-                // MRET
+                if (m_registers[10] == 1)
+                {
+                    auto address = m_registers[11];
+                    while (true)
+                    {
+                        auto c = static_cast<char>(load8(address));
+                        if (c == 0)
+                        {
+                            break;
+                        }
+                        std::print("{}", c);
+                        address++;
+                    }
+                }
+                break;
+            }
+            else if (inst == 0x00100073)   // BREAK
+            {
+                throw BadInstructionException(inst);
+            }
+            else if (inst == 0x30200073)   // MRET
+            {
                 m_mstatus = s_mstatusMPP | ((m_mstatus & s_mstatusMPIE) == 0 ? 0 : s_mstatusMIE);
                 m_pc = m_mepc;
                 m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
@@ -905,7 +926,8 @@ void Simulator::store32(std::uint32_t address, std::uint32_t value)
                 break;
 
             case 2: // Audio
-                m_audioInterface.playFrequency(65000000.0 / static_cast<float>(value & 0x0003FFFC));
+                value &= 0x3FFFC;
+                m_audioInterface.playFrequency(value == 0 ? 0.0 : 65000000.0 / static_cast<float>(value));
                 break;
 
             case 3: // Video
