@@ -6,6 +6,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <queue>
 #include <thread>
 
 namespace imp_sim
@@ -26,7 +27,7 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_condition;
     bool m_stop = false;
-    float m_frequency = 0.0;
+    std::queue<float> m_frequencies;
     std::thread m_thread;
 };
 

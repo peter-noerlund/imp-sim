@@ -53,12 +53,13 @@ void AlsaAudioInterface::playFrequency(float frequency)
     }
 
     std::lock_guard lock(m_mutex);
-    m_frequency = frequency;
+    m_frequencies.push(frequency);
+    m_condition.notify_all();
 }
 
 void AlsaAudioInterface::playThread()
 {
-    std::vector<std::uint8_t> audioBuffer(342);
+    std::vector<std::uint8_t> audioBuffer(171);
 
     float frequency = 0.0;
     unsigned int period = 0;
@@ -68,44 +69,57 @@ void AlsaAudioInterface::playThread()
     std::unique_lock lock(m_mutex);
     while (!m_stop)
     {
-        if (m_frequency != frequency)
+        if (m_frequencies.empty())
         {
-            sampleNo = 0;
-            period = 24000 / m_frequency;
-            frequency = m_frequency;
-
+            lock.unlock();
+            snd_pcm_pause(m_handle.get(), 1);
+            lock.lock();
+            while (!m_stop && m_frequencies.empty())
+            {
+                m_condition.wait(lock);
+            }
+            if (m_stop)
+            {
+                break;
+            }
+            lock.unlock();
+            snd_pcm_pause(m_handle.get(), 0);
+            lock.lock();
         }
+
+        auto nextFrequency = m_frequencies.front();
+        m_frequencies.pop();
         lock.unlock();
 
-        if (period != 0)
+        if (nextFrequency != frequency)
         {
-            for (auto& sample : audioBuffer)
-            {
-                sample = state ? 127 + 32 : 127 - 32;
-                if (++sampleNo >= period)
-                {
-                    state = !state;
-                    sampleNo = 0;
-                }
-            }
+            frequency = nextFrequency;
+            sampleNo = 0;
+            period = frequency == 0 ? 0 : 24000 / frequency;
+        }
 
-            std::span<const std::uint8_t> samples(audioBuffer);
-            while (!samples.empty())
+        for (auto& sample : audioBuffer)
+        {
+            sample = state ? 127 + 32 : 127 - 32;
+            if (period != 0 && ++sampleNo >= period)
             {
-                auto cnt = snd_pcm_writei(m_handle.get(), samples.data(), samples.size());
-                if (cnt < 0)
-                {
-                    throw std::runtime_error(std::format("Error writing audio samples: {}", snd_strerror(cnt)));
-                }
-                samples = samples.subspan(cnt);
+                state = !state;
+                sampleNo = 0;
             }
+        }
+
+        std::span<const std::uint8_t> samples(audioBuffer);
+        while (!samples.empty())
+        {
+            auto cnt = snd_pcm_writei(m_handle.get(), samples.data(), samples.size());
+            if (cnt < 0)
+            {
+                throw std::runtime_error(std::format("Error writing audio samples: {}", snd_strerror(cnt)));
+            }
+            samples = samples.subspan(cnt);
         }
 
         lock.lock();
-        if (period == 0)
-        {
-            m_condition.wait(lock);
-        }
     }
 }
 
