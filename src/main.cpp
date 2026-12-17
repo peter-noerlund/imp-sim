@@ -47,14 +47,14 @@ int main(int argc, char** argv)
     std::string_view callgrindProfileFile;
 
     std::string_view executableFile;
-    bool fast = false;
+    unsigned long int frequency = 65;
     bool help = false;
     bool trace = false;
 
     struct Argument
     {
         std::string_view arg;
-        std::variant<std::string_view*, bool*> value;
+        std::variant<std::string_view*, bool*, unsigned long int*> value;
     };
     const auto arguments = std::to_array<Argument>({
         {"--interface", &interfaceName},
@@ -63,7 +63,7 @@ int main(int argc, char** argv)
         {"--flame-profile", &flameProfileFile},
         {"--callgrind-profile", &callgrindProfileFile},
         {"--trace", &trace},
-        {"--fast", &fast},
+        {"--frequency", &frequency},
         {"-h", &help},
         {"--help", &help}
     });
@@ -87,10 +87,29 @@ int main(int argc, char** argv)
                         break;
                     }
                 }
+                else if (std::holds_alternative<unsigned long int*>(argument.value))
+                {
+                    auto ptr = std::get<unsigned long int*>(argument.value);
+                    if (arg == argument.arg)
+                    {
+                        if (i + 1 == argc)
+                        {
+                            throw std::invalid_argument(std::format("Missing value for argument: {}", arg));
+                        }
+                        *ptr = std::stoul(std::string(argv[++i]));
+                        match = true;
+                        break;
+                    }
+                    else if (arg.starts_with(argument.arg) && arg.size() > argument.arg.size() && arg[argument.arg.size()] == '=')
+                    {
+                        *ptr = std::stoul(std::string(arg.substr(argument.arg.size() + 1)));
+                        match = true;
+                        break;
+                    }
+                }
                 else if (std::holds_alternative<std::string_view*>(argument.value))
                 {
                     auto ptr = std::get<std::string_view*>(argument.value);
-                    std::string_view value;
                     if (arg == argument.arg)
                     {
                         if (i + 1 == argc)
@@ -133,7 +152,7 @@ int main(int argc, char** argv)
         audioInterfaceTypes += "|alsa";
 #endif // HAVE_ALSA
 
-        std::println("Usage: imp-sim [--interface={}] [--audio-interface={}] [--fast] [--function-profile=FILE] [--flame-profile=FILE] [--callgrind-profile=FILE] EXECUTABLE", interfaceTypes, audioInterfaceTypes);
+        std::println("Usage: imp-sim [--interface={}] [--audio-interface={}] [--frequency=NUM] [--function-profile=FILE] [--flame-profile=FILE] [--callgrind-profile=FILE] EXECUTABLE", interfaceTypes, audioInterfaceTypes);
 
         return EXIT_SUCCESS;
     }
@@ -206,7 +225,7 @@ int main(int argc, char** argv)
             simulator.addHook(*hook);
         }
 
-        simulator.run(!fast, trace);
+        simulator.run(frequency, trace);
 
         return EXIT_SUCCESS;
     }

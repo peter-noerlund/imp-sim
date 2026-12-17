@@ -35,7 +35,7 @@ void Simulator::addHook(InstructionHook& hook)
     m_instructionHooks.push_back(&hook);
 }
 
-void Simulator::run(bool realTime, bool trace)
+void Simulator::run(unsigned long int frequency, bool trace)
 {
     using namespace std::chrono_literals;
 
@@ -44,7 +44,13 @@ void Simulator::run(bool realTime, bool trace)
     m_registers[3] = 0x01000400;
 
     auto startTime = std::chrono::high_resolution_clock::now();
-    unsigned long long int nextAdjustment = 666666;
+    auto cycleTime = 0ns;
+    if (frequency != 0)
+    {
+        cycleTime = 1000ns / frequency;
+    }
+    unsigned long long int adjustmentInterval = static_cast<unsigned long long int>(frequency) * 1000000 / 10;
+    unsigned long long int nextAdjustment = adjustmentInterval;
 
     m_pc = 0;
     while (true)
@@ -73,18 +79,18 @@ void Simulator::run(bool realTime, bool trace)
 
         executeInstruction(interrupt);
 
-        if (realTime && m_cycleCounter >= nextAdjustment)
+        if (frequency && m_cycleCounter >= nextAdjustment)
         {
             auto now = std::chrono::high_resolution_clock::now();
             auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(now - startTime);
-            auto expectedElapsed = 15ns * m_cycleCounter;
+            auto expectedElapsed = cycleTime * m_cycleCounter;
             if (elapsed < expectedElapsed)
             {
                 auto shortageTime = expectedElapsed - elapsed;
                 std::this_thread::sleep_for(shortageTime);
             }
 
-            nextAdjustment = m_cycleCounter + 666666;
+            nextAdjustment = m_cycleCounter + adjustmentInterval;
         }
     }
 

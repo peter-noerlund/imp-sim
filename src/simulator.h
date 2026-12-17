@@ -21,7 +21,7 @@ public:
     Simulator(Executable& executable, Interface& interface, AudioInterface& audioInterface);
     ~Simulator();
 
-    void run(bool realTime, bool trace);
+    void run(unsigned long int frequency, bool trace);
 
     void addHook(InstructionHook& hook);
 
