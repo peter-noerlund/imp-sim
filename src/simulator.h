@@ -18,7 +18,13 @@ class Interface;
 class Simulator
 {
 public:
-    Simulator(Executable& executable, Interface& interface, AudioInterface& audioInterface);
+    enum class Machine
+    {
+        Imp,
+        Asteroids
+    };
+
+    Simulator(Machine machine, Executable& executable, Interface& interface, AudioInterface& audioInterface);
     ~Simulator();
 
     void run(unsigned long int frequency, bool trace);
@@ -207,6 +213,7 @@ private:
         return inst >> 20;
     }
 
+    Machine m_machine;
     std::array<std::int32_t, 16> m_registers = {};
     std::uint32_t m_pc = 0;
     std::uint32_t m_mstatus = s_mstatusMPP;

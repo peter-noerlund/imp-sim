@@ -47,6 +47,7 @@ int main(int argc, char** argv)
     std::string_view callgrindProfileFile;
 
     std::string_view executableFile;
+    std::string_view soc = "imp";
     unsigned long int frequency = 65;
     bool help = false;
     bool trace = false;
@@ -64,6 +65,7 @@ int main(int argc, char** argv)
         {"--callgrind-profile", &callgrindProfileFile},
         {"--trace", &trace},
         {"--frequency", &frequency},
+        {"--soc", &soc},
         {"-h", &help},
         {"--help", &help}
     });
@@ -152,7 +154,7 @@ int main(int argc, char** argv)
         audioInterfaceTypes += "|alsa";
 #endif // HAVE_ALSA
 
-        std::println("Usage: imp-sim [--interface={}] [--audio-interface={}] [--frequency=NUM] [--function-profile=FILE] [--flame-profile=FILE] [--callgrind-profile=FILE] EXECUTABLE", interfaceTypes, audioInterfaceTypes);
+        std::println("Usage: imp-sim [--interface={}] [--audio-interface={}] [--soc=imp|asteroids] [--frequency=NUM] [--function-profile=FILE] [--flame-profile=FILE] [--callgrind-profile=FILE] EXECUTABLE", interfaceTypes, audioInterfaceTypes);
 
         return EXIT_SUCCESS;
     }
@@ -201,10 +203,23 @@ int main(int argc, char** argv)
             throw std::invalid_argument(std::format("Unsupported audio interface: {}", audioInterfaceName));
         }
 
+        Simulator::Machine machine = Simulator::Machine::Imp;
+        if (soc == "imp")
+        {
+            machine = Simulator::Machine::Imp;
+        }
+        else if (soc == "asteroids")
+        {
+            machine = Simulator::Machine::Asteroids;
+        }
+        else
+        {
+            throw std::invalid_argument(std::format("Unsupported SoC: {}", soc));
+        }
 
         Executable executable(executableFile);
 
-        Simulator simulator(executable, *interface, *audioInterface);
+        Simulator simulator(machine, executable, *interface, *audioInterface);
 
         std::vector<std::unique_ptr<InstructionHook>> hooks;
         if (!functionProfileFile.empty())

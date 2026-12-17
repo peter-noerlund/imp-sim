@@ -16,8 +16,9 @@
 namespace imp_sim
 {
 
-Simulator::Simulator(Executable& executable, Interface& interface, AudioInterface& audioInterface)
-    : m_executable(executable)
+Simulator::Simulator(Machine machine, Executable& executable, Interface& interface, AudioInterface& audioInterface)
+    : m_machine(machine)
+    , m_executable(executable)
     , m_interface(interface)
     , m_audioInterface(audioInterface)
     , m_ram(8 * 1024 * 1024)
@@ -42,6 +43,10 @@ void Simulator::run(unsigned long int frequency, bool trace)
     m_interface.start(*this);
 
     m_registers[3] = 0x01000400;
+    if (m_machine == Machine::Asteroids)
+    {
+        m_registers[4] = 0x80000000;
+    }
 
     auto startTime = std::chrono::high_resolution_clock::now();
     auto cycleTime = 0ns;
@@ -119,7 +124,10 @@ void Simulator::executeInstruction(bool interrupt)
     auto pc = m_pc;
     std::uint32_t inst = load32(pc);
 
-    m_cycleCounter += 48;
+    if (m_machine == Machine::Imp)
+    {
+        m_cycleCounter += 48;
+    }
 
     auto opcode = static_cast<Opcode>(inst & 0x7F);
     switch (opcode)
@@ -182,21 +190,24 @@ void Simulator::execLuiInst(std::uint32_t inst)
 {
     setReg(getRd(inst), getImmU(inst));
     m_pc += 4;
-    m_cycleCounter += 8;
+
+    m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
 }
 
 void Simulator::execAuipcInst(std::uint32_t inst)
 {
     setReg(getRd(inst), m_pc + getImmU(inst));
     m_pc += 4;
-    m_cycleCounter += 8;
+
+    m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
 }
 
 void Simulator::execJalInst(std::uint32_t inst)
 {
     setReg(getRd(inst), m_pc + 4);
     m_pc += getImmJ(inst);
-    m_cycleCounter += 16;
+
+    m_cycleCounter += m_machine == Machine::Imp ? 16 : 40;
 }
 
 void Simulator::execJalrInst(std::uint32_t inst)
@@ -214,7 +225,22 @@ void Simulator::execJalrInst(std::uint32_t inst)
 
     setReg(rd, m_pc + 4);
     m_pc = address;
-    m_cycleCounter += 16;
+
+    if (m_machine == Machine::Asteroids)
+    {
+        if (rd == 1 && imm == 0)
+        {
+            m_cycleCounter += 40;
+        }
+        else
+        {
+            m_cycleCounter += 48;
+        }
+    }
+    else
+    {
+        m_cycleCounter += 16;
+    }
 }
 
 void Simulator::execBranchInst(std::uint32_t inst)
@@ -270,12 +296,26 @@ void Simulator::execBranchInst(std::uint32_t inst)
     if (cond)
     {
         m_pc += offset;
+
+        if (m_machine == Machine::Asteroids)
+        {
+            m_cycleCounter += 7 * 8;
+        }
     }
     else
     {
         m_pc += 4;
+
+        if (m_machine == Machine::Asteroids)
+        {
+            m_cycleCounter += 16;
+        }
     }
-    m_cycleCounter += 16;
+
+    if (m_machine == Machine::Imp)
+    {
+        m_cycleCounter += 16;
+    }
 }
 
 void Simulator::execLoadInst(std::uint32_t inst)
@@ -319,15 +359,15 @@ void Simulator::execLoadInst(std::uint32_t inst)
     switch ((address >> 24) & 0x3)
     {
         case 0: // Flash
-            m_cycleCounter += 8 + 48 + 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 + 48 + 8 : 10 * 8;
             break;
 
         case 1: // PSRAM
-            m_cycleCounter += 8 + 48 + 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 + 48 + 8 : 10 * 8;
             break;
 
         default: // Devices
-            m_cycleCounter += 8 + 8 + 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 + 8 + 8 : 2 * 8;
             break;
     }
 }
@@ -340,27 +380,45 @@ void Simulator::execStoreInst(std::uint32_t inst)
     auto offset = getImmS(inst);
     auto address = base + offset;
 
-    m_cycleCounter += 16;
 
     switch (width)
     {
         case 0:
             store8(address, static_cast<std::uint8_t>(src));
-            m_cycleCounter += 24;   // 2 * (2 + 6 + 2)
             break;
 
         case 1:
             store16(address, static_cast<std::uint16_t>(src));
-            m_cycleCounter += 32;
             break;
 
         case 2:
             store32(address, static_cast<std::uint32_t>(src));
-            m_cycleCounter += 40;
             break;
 
         default:
             throw BadInstructionException(inst);
+    }
+
+    if (((address >> 25) & 0x1) != 0)
+    {
+        switch (width)
+        {
+            case 0:
+                m_cycleCounter += m_machine == Machine::Imp ? 16 + 24 : 5 * 8;
+                break;
+
+            case 1:
+                m_cycleCounter += m_machine == Machine::Imp ? 16 + 32 : 6 * 8;
+                break;
+
+            case 2:
+                m_cycleCounter += m_machine == Machine::Imp ? 16 + 40 : 7 * 8;
+                break;
+        }
+    }
+    else
+    {
+        m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
     }
 
     m_pc += 4;
@@ -414,7 +472,7 @@ void Simulator::execOpImmInst(std::uint32_t inst)
     {
         case OpImmFunct3::ADDI:
             value = src + imm;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         case OpImmFunct3::OP_IMM_1:
@@ -432,17 +490,17 @@ void Simulator::execOpImmInst(std::uint32_t inst)
 
         case OpImmFunct3::SLTI:
             value = src < imm ? 1 : 0;
-            m_cycleCounter += 8;
+            m_cycleCounter += 16;
             break;
 
         case OpImmFunct3::SLTIU:
             value = static_cast<std::uint32_t>(src) < static_cast<std::uint32_t>(imm) ? 1 : 0;
-            m_cycleCounter += 8;
+            m_cycleCounter += 16;
             break;
 
         case OpImmFunct3::XORI:
             value = src ^ imm;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         case OpImmFunct3::OP_IMM_5:
@@ -450,12 +508,12 @@ void Simulator::execOpImmInst(std::uint32_t inst)
             {
                 case OpImm5Funct7::SRLI:
                     value = static_cast<std::uint32_t>(src) >> imm;
-                    m_cycleCounter += 16 + (imm > 3 ? 8 : 0);
+                    m_cycleCounter += m_machine == Machine::Imp ? 16 + (imm > 3 ? 8 : 0) : 16;
                     break;
 
                 case OpImm5Funct7::SRAI:
                     value = src >> (imm & 0x1F);
-                    m_cycleCounter += 16 + (imm > 3 ? 8 : 0);
+                    m_cycleCounter += m_machine == Machine::Imp ? 16 + (imm > 3 ? 8 : 0) : 16;
                     break;
 
                 default:
@@ -465,12 +523,12 @@ void Simulator::execOpImmInst(std::uint32_t inst)
 
         case OpImmFunct3::ORI:
             value = src | imm;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         case OpImmFunct3::ANDI:
             value = src & imm;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         default:
@@ -512,18 +570,18 @@ void Simulator::execOpInst(std::uint32_t inst)
     {
         case OpFunct10::ADD:
             value = src1 + src2;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         case OpFunct10::SUB:
             value = src1 - src2;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         case OpFunct10::SLL:
             value = src1 << src2;
             m_cycleCounter += 16;
-            if (src2 != 0)
+            if (src2 != 0 && m_machine == Machine::Imp)
             {
                 m_cycleCounter += 8;
             }
@@ -531,37 +589,37 @@ void Simulator::execOpInst(std::uint32_t inst)
 
         case OpFunct10::SLT:
             value = src1 < src2 ? 1 : 0;
-            m_cycleCounter += 8;
+            m_cycleCounter += 16;
             break;
 
         case OpFunct10::SLTU:
             value = static_cast<std::uint32_t>(src1) < static_cast<std::uint32_t>(src2) ? 1 : 0;
-            m_cycleCounter += 8;
+            m_cycleCounter += 16;
             break;
 
         case OpFunct10::XOR:
             value = src1 ^ src2;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         case OpFunct10::SRL:
             value = static_cast<std::uint32_t>(src1) >> static_cast<std::uint32_t>(src2);
-            m_cycleCounter += 16 + (src2 > 3 ? 8 : 0);
+            m_cycleCounter += m_machine == Machine::Imp ? 16 + (src2 > 3 ? 8 : 0) : 16;
             break;
 
         case OpFunct10::SRA:
             value = src1 >> static_cast<std::uint32_t>(src2);
-            m_cycleCounter += 16 + (src2 > 3 ? 8 : 0);
+            m_cycleCounter += m_machine == Machine::Imp ? 16 + (src2 > 3 ? 8 : 0) : 16;
             break;
 
         case OpFunct10::OR:
             value = src1 | src2;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         case OpFunct10::AND:
             value = src1 & src2;
-            m_cycleCounter += 8;
+            m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
             break;
 
         default:
@@ -605,7 +663,7 @@ void Simulator::execSystemInst(std::uint32_t inst)
                 // MRET
                 m_mstatus = s_mstatusMPP | ((m_mstatus & s_mstatusMPIE) == 0 ? 0 : s_mstatusMIE);
                 m_pc = m_mepc;
-                m_cycleCounter += 8;
+                m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
                 return;
             }
             else
@@ -669,7 +727,7 @@ void Simulator::execSystemInst(std::uint32_t inst)
     }
             
     m_pc += 4;
-    m_cycleCounter += 8;
+    m_cycleCounter += m_machine == Machine::Imp ? 8 : 16;
 }
 
 std::uint8_t Simulator::load8(std::uint32_t address) const
